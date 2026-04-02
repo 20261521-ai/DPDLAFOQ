@@ -1,0 +1,338 @@
+# DPDLAFOQ<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>웹 에임랩 - Gridshot</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #1b1c20; /* 에임랩 특유의 어두운 배경 */
+            color: #fff;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            flex-direction: column;
+            user-select: none;
+        }
+        .header {
+            width: 800px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            margin-bottom: 10px;
+        }
+        .stats {
+            display: flex;
+            gap: 20px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #00e5ff;
+        }
+        .stats span { color: #fff; }
+        .timer {
+            font-size: 2.5rem;
+            font-weight: bold;
+            color: #ff4655;
+        }
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            background-color: #24252a;
+            border: 2px solid #333;
+            border-radius: 10px;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            cursor: crosshair; /* 십자선 커서 */
+        }
+        canvas {
+            display: block;
+            border-radius: 10px;
+        }
+        #overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(27, 28, 32, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            border-radius: 10px;
+            z-index: 10;
+            text-align: center;
+        }
+        .hidden { display: none !important; }
+        h1 {
+            font-size: 3rem;
+            margin: 0 0 10px 0;
+            color: #00e5ff;
+            text-shadow: 0 0 10px rgba(0, 229, 255, 0.5);
+        }
+        .result-stats {
+            font-size: 1.5rem;
+            margin-bottom: 30px;
+            color: #ccc;
+            line-height: 1.8;
+        }
+        .result-stats span {
+            color: #00e5ff;
+            font-weight: bold;
+            font-size: 2rem;
+        }
+        button {
+            background-color: #00e5ff;
+            color: #000;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 5px;
+            transition: all 0.2s;
+            box-shadow: 0 0 15px rgba(0, 229, 255, 0.4);
+        }
+        button:hover {
+            background-color: #fff;
+            box-shadow: 0 0 20px #fff;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <div class="stats">
+            <div>SCORE: <span id="score">0</span></div>
+            <div>ACCURACY: <span id="accuracy">100</span>%</div>
+        </div>
+        <div class="timer">00:<span id="time">60</span></div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        
+        <div id="overlay">
+            <h1 id="overlay-title">AIM LAB: GRIDSHOT</h1>
+            <div id="result-board" class="result-stats hidden">
+                최종 점수: <span id="final-score">0</span> 점<br>
+                정확도: <span id="final-acc">0</span> %<br>
+                초당 타격(KPS): <span id="final-kps">0</span> 회
+            </div>
+            <button id="start-btn" onclick="startGame()">훈련 시작</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const accuracyEl = document.getElementById('accuracy');
+        const timeEl = document.getElementById('time');
+        
+        const overlay = document.getElementById('overlay');
+        const overlayTitle = document.getElementById('overlay-title');
+        const resultBoard = document.getElementById('result-board');
+        const startBtn = document.getElementById('start-btn');
+
+        // 게임 설정
+        const maxTargets = 3; // 화면에 유지될 표적 수
+        const targetRadius = 35; // 표적 크기
+        const gameDuration = 60; // 게임 시간(초)
+        
+        let targets = [];
+        let particles = [];
+        let score = 0;
+        let totalShots = 0;
+        let hits = 0;
+        let timeLeft = gameDuration;
+        let isPlaying = false;
+        let timerInterval;
+        let animationId;
+
+        // 표적(Target) 클래스
+        class Target {
+            constructor() {
+                this.radius = targetRadius;
+                this.color = '#00e5ff'; // 에임랩 시안색
+                this.spawn();
+            }
+
+            spawn() {
+                let isOverlapping;
+                // 표적이 서로 겹치지 않도록 안전거리 확보
+                do {
+                    isOverlapping = false;
+                    this.x = Math.random() * (canvas.width - this.radius * 4) + this.radius * 2;
+                    this.y = Math.random() * (canvas.height - this.radius * 4) + this.radius * 2;
+                    
+                    for (let t of targets) {
+                        const dist = Math.hypot(this.x - t.x, this.y - t.y);
+                        if (dist < this.radius * 2.5) {
+                            isOverlapping = true;
+                            break;
+                        }
+                    }
+                } while (isOverlapping);
+                
+                // 생성 애니메이션(커지는 효과)을 위한 변수
+                this.currentRadius = 0;
+            }
+
+            draw() {
+                if (this.currentRadius < this.radius) {
+                    this.currentRadius += 5; // 팝업 속도
+                }
+                
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.currentRadius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                
+                // 표적 내부의 십자선 (디테일)
+                ctx.strokeStyle = '#1b1c20';
+                ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(this.x - 10, this.y); ctx.lineTo(this.x + 10, this.y); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(this.x, this.y - 10); ctx.lineTo(this.x, this.y + 10); ctx.stroke();
+            }
+        }
+
+        // 파티클 (타격 효과) 클래스
+        class Particle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.radius = targetRadius;
+                this.alpha = 1;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = '#00e5ff';
+                ctx.lineWidth = 4;
+                ctx.stroke();
+                ctx.restore();
+            }
+            update() {
+                this.draw();
+                this.radius += 2; // 원이 퍼져나감
+                this.alpha -= 0.1; // 서서히 투명해짐
+            }
+        }
+
+        // 마우스 클릭 (사격) 이벤트
+        canvas.addEventListener('mousedown', (e) => {
+            if (!isPlaying) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            totalShots++;
+            let hitSomething = false;
+
+            // 표적을 맞췄는지 확인 (뒤에서부터 검사)
+            for (let i = targets.length - 1; i >= 0; i--) {
+                const dist = Math.hypot(mouseX - targets[i].x, mouseY - targets[i].y);
+                
+                if (dist <= targets[i].radius) {
+                    // 명중!
+                    hits++;
+                    score += 100;
+                    scoreEl.innerText = score;
+                    hitSomething = true;
+
+                    // 파티클 생성 및 표적 제거 후 새 표적 생성
+                    particles.push(new Particle(targets[i].x, targets[i].y));
+                    targets.splice(i, 1);
+                    targets.push(new Target());
+                    break;
+                }
+            }
+
+            // 정확도 계산
+            const acc = Math.round((hits / totalShots) * 100);
+            accuracyEl.innerText = acc;
+        });
+
+        // 타이머 및 게임 루프
+        window.startGame = function() {
+            // 초기화
+            score = 0;
+            totalShots = 0;
+            hits = 0;
+            timeLeft = gameDuration;
+            targets = [];
+            particles = [];
+            isPlaying = true;
+            
+            scoreEl.innerText = score;
+            accuracyEl.innerText = 100;
+            timeEl.innerText = timeLeft;
+            
+            overlay.classList.add('hidden');
+            resultBoard.classList.add('hidden');
+
+            // 초기 표적 3개 생성
+            for (let i = 0; i < maxTargets; i++) {
+                targets.push(new Target());
+            }
+
+            // 타이머 시작
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                timeEl.innerText = timeLeft < 10 ? '0' + timeLeft : timeLeft;
+                
+                if (timeLeft <= 0) {
+                    endGame();
+                }
+            }, 1000);
+
+            // 렌더링 루프 시작
+            cancelAnimationFrame(animationId);
+            animate();
+        };
+
+        function animate() {
+            if (!isPlaying) return;
+            animationId = requestAnimationFrame(animate);
+
+            // 화면 지우기
+            ctx.fillStyle = '#24252a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 파티클 렌더링
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                if (particles[i].alpha <= 0) particles.splice(i, 1);
+            }
+
+            // 표적 렌더링
+            targets.forEach(target => target.draw());
+        }
+
+        function endGame() {
+            isPlaying = false;
+            clearInterval(timerInterval);
+            cancelAnimationFrame(animationId);
+
+            // 결과 계산
+            const finalAcc = totalShots === 0 ? 0 : Math.round((hits / totalShots) * 100);
+            const kps = (hits / gameDuration).toFixed(2); // 초당 타격 수
+
+            // 결과창 표시
+            document.getElementById('final-score').innerText = score;
+            document.getElementById('final-acc').innerText = finalAcc;
+            document.getElementById('final-kps').innerText = kps;
+
+            overlayTitle.innerText = "TIME'S UP!";
+            resultBoard.classList.remove('hidden');
+            startBtn.innerText = "다시 하기";
+            overlay.classList.remove('hidden');
+        }
+    </script>
+</body>
+</html>
